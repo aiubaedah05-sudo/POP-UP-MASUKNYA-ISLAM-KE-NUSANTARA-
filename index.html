@@ -7,51 +7,49 @@
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-  <div id="app">
-    <header class="topbar" id="topbar">
-      <div class="titles">
-        <h1 id="bookTitle"></h1>
-        <p id="bookMeta"></p>
-      </div>
-      <div class="tools">
-        <button id="btnMute" class="tool-btn" type="button" aria-label="Matikan suara" title="Suara">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><g id="icoSound"><path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor"/><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></g><g id="icoMuted" hidden><path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor"/><path d="M16 9l5 6M21 9l-5 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></g></svg>
-        </button>
-        <button id="btnFull" class="tool-btn" type="button" aria-label="Layar penuh" title="Layar penuh">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><g id="icoEnter"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></g><g id="icoExit" hidden><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></g></svg>
-        </button>
-      </div>
+  <div class="app" id="app">
+
+    <header class="head" id="head">
+      <p class="eyebrow" id="eyebrow"></p>
+      <h1 id="judul"></h1>
+      <ul class="chips" id="chips"></ul>
     </header>
 
-    <main class="stage">
-      <button id="btnPrev" class="nav-btn prev" type="button" aria-label="Halaman sebelumnya" disabled>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4l-8 8 8 8" fill="none" stroke="#fff" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <main class="main">
+      <button class="nav nav-prev" id="btnPrev" type="button" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
       </button>
 
-      <div class="slot" id="bookSlot">
-        <div class="book" id="book">
-          <div class="videos" id="videos"></div>
-          <div class="loader" id="loader" role="status">
-            <div class="spinner"></div>
-            <p id="loaderText">Memuat buku…</p>
-          </div>
-        </div>
-      </div>
+      <section class="stage" id="stage" aria-label="Buku pop-up">
+        <canvas class="snap still" id="still"></canvas>
+        <canvas class="snap fade" id="snap"></canvas>
+        <div class="loader" id="loader" role="status"><span class="spin"></span><span id="loaderText"></span></div>
+        <div class="err" id="err" role="alert" hidden></div>
+      </section>
 
-      <button id="btnNext" class="nav-btn next" type="button" aria-label="Halaman berikutnya" disabled>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4l8 8-8 8" fill="none" stroke="#fff" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <button class="nav nav-next" id="btnNext" type="button" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
       </button>
     </main>
 
-    <footer class="bottombar">
-      <nav id="indicator" class="indicator" aria-label="Indikator halaman"></nav>
-      <p class="credit" id="credit"></p>
+    <footer class="bar">
+      <ol class="pages" id="pages" aria-label="Indikator halaman"></ol>
+      <div class="tools">
+        <button class="tool" id="btnMute" type="button" hidden>
+          <svg class="ic-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor" stroke="none"/><path d="M16 8.5a5 5 0 010 7M18.5 6a8.5 8.5 0 010 12"/></svg>
+          <svg class="ic-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor" stroke="none"/><path d="M17 9l5 6M22 9l-5 6"/></svg>
+        </button>
+        <button class="tool" id="btnFs" type="button" hidden>
+          <svg class="ic-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+          <svg class="ic-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>
+        </button>
+      </div>
     </footer>
+
+    <p class="foot" id="foot"></p>
   </div>
 
-  <div id="toast" class="toast" role="alert" hidden></div>
-
-  <script src="config.js"></script>
+  <script src="js/config.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

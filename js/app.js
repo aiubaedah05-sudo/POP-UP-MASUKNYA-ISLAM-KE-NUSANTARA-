@@ -1,337 +1,294 @@
-/* =====================================================================
-   MESIN BUKU POP-UP INTERAKTIF  (tidak perlu diedit — ubah config.js)
-   Model: N video = N perpindahan  ->  N+1 "keadaan halaman" (state 0..N)
-     state s -> s+1  : memutar video[s] dari awal sampai habis (berhenti di frame akhir)
-     state s -> s-1  : menampilkan frame asli (lihat config.media.modeMundur)
-   Tidak ada autoplay; hanya satu video bergerak dalam satu waktu.
-   ===================================================================== */
-(() => {
+/* ==========================================================================
+   MESIN BUKU POP-UP INTERAKTIF  —  tidak perlu diedit.
+   Semua identitas & pengaturan ada di js/config.js.
+
+   Model: ada N video => N+1 "keadaan" buku (0 = sampul depan ... N = akhir).
+     keadaan 0  : video[0] dijeda pada frame pertama
+     keadaan k  : video[k-1] berhenti pada frame terakhir
+   Panah kanan  : memutar video[s] (keadaan s -> s+1), berhenti di frame akhir.
+   Panah kiri   : kembali ke keadaan s-1 (pudar halus ke gambar diam frame video asli).
+   Tidak ada autoplay, tidak ada loop, hanya satu video bergerak pada satu waktu.
+   ========================================================================== */
+(function () {
   'use strict';
 
-  const C = window.BOOK_CONFIG;
-  if (!C) { document.body.textContent = 'config.js tidak ditemukan.'; return; }
-
-  const $ = (id) => document.getElementById(id);
-  const el = {
-    app: $('app'), topbar: $('topbar'), title: $('bookTitle'), meta: $('bookMeta'), credit: $('credit'),
-    slot: $('bookSlot'), book: $('book'), videos: $('videos'), loader: $('loader'), loaderText: $('loaderText'),
-    prev: $('btnPrev'), next: $('btnNext'), mute: $('btnMute'), full: $('btnFull'),
-    indicator: $('indicator'), toast: $('toast')
-  };
-
-  const ident = C.identitas || {}, look = C.tampilan || {}, media = C.media || {};
-  const list = Array.isArray(C.video) ? C.video : [];
-  const N = list.length;                       // jumlah video = jumlah perpindahan
-  const FPS = media.fps > 0 ? media.fps : 24;
-  const BACK_MODE = media.modeMundur === 'reverse' ? 'reverse' : 'still';
-
-  /* ---------- tema & identitas ---------- */
-  const rs = document.documentElement.style;
-  const w = look.warna || {};
-  if (w.utama)  rs.setProperty('--primary', w.utama);
-  if (w.aksen)  rs.setProperty('--accent', w.aksen);
-  if (w.latar1) rs.setProperty('--bg1', w.latar1);
-  if (w.latar2) rs.setProperty('--bg2', w.latar2);
-  if (w.teks)   rs.setProperty('--text', w.teks);
-  const f = look.font || {};
-  if (f.judul) rs.setProperty('--font-title', f.judul);
-  if (f.isi)   rs.setProperty('--font-body', f.isi);
-  if (f.fileFont && f.namaFont && 'FontFace' in window) {
-    new FontFace(f.namaFont, `url(${f.fileFont})`).load()
-      .then((ff) => document.fonts.add(ff)).catch(() => {});
+  var C = window.BOOK_CONFIG;
+  var $ = function (id) { return document.getElementById(id); };
+  if (!C || !C.video || !C.video.daftar || !C.video.daftar.length) {
+    document.body.innerHTML = '<p style="padding:2em;font:16px sans-serif">js/config.js tidak ditemukan atau daftar video kosong.</p>';
+    return;
   }
-  if (look.gambarLatar) {
-    document.body.style.backgroundImage = `url("${look.gambarLatar}")`;
-    document.body.classList.add('has-bg-image');
+  var I = C.identitas || {}, V = C.video, L = C.label || {}, T = C.tema || {}, U = C.teks || {};
+  var list = V.daftar, N = list.length;
+
+  /* ---------- Tema & identitas dari config ---------- */
+  var root = document.documentElement.style;
+  var map = { '--utama': T.warnaUtama, '--aksen': T.warnaAksen, '--tombol': T.warnaTombol, '--teks': T.warnaTeks,
+              '--latar1': T.warnaLatar1, '--latar2': T.warnaLatar2, '--font-judul': T.fontJudul, '--font-isi': T.fontIsi };
+  Object.keys(map).forEach(function (k) { if (map[k]) root.setProperty(k, map[k]); });
+  if (T.gambarLatar) root.setProperty('--gambar', 'url("' + T.gambarLatar + '")');
+
+  document.title = (I.judulBuku || 'Buku') + ' — ' + (U.subjudul || 'Buku Pop-Up Interaktif');
+  $('eyebrow').textContent = [U.subjudul, I.mataPelajaran].filter(Boolean).join('  ·  ');
+  $('judul').textContent = I.judulBuku || '';
+  [
+    I.topikMateri,
+    I.kelas    && (U.labelKelas || 'Kelas') + ' ' + I.kelas,
+    I.fase     && (U.labelFase || 'Fase') + ' ' + I.fase,
+    I.semester && (U.labelSemester || 'Semester') + ' ' + I.semester,
+    I.jenjang
+  ].filter(Boolean).forEach(function (t) {
+    var li = document.createElement('li'); li.textContent = t; $('chips').appendChild(li);
+  });
+  $('foot').textContent = [U.petunjuk, I.pembuat && (U.labelPembuat || 'Dibuat oleh') + ': ' + I.pembuat].filter(Boolean).join('   ·   ');
+  $('loaderText').textContent = U.memuat || 'Memuat…';
+  $('btnPrev').setAttribute('aria-label', U.sebelumnya || 'Sebelumnya');
+  $('btnPrev').title = U.sebelumnya || 'Sebelumnya';
+  $('btnNext').setAttribute('aria-label', U.berikutnya || 'Berikutnya');
+  $('btnNext').title = U.berikutnya || 'Berikutnya';
+
+  function setRatio(r) { if (r > 0.2 && r < 6) root.setProperty('--rasio', String(r)); }
+  var rs = String(V.rasio || 'auto');
+  if (rs !== 'auto') { var p = rs.split(/[:\/x]/); setRatio(parseFloat(p[0]) / parseFloat(p[1])); }
+
+  /* ---------- Label halaman ---------- */
+  function stateLabel(k) {
+    if (k === 0) return L.sampulDepan || 'SAMPUL DEPAN';
+    if (k === N && V.videoTerakhirMenutupBuku !== false) return L.sampulBelakang || 'SAMPUL BELAKANG';
+    return (L.halaman || 'HALAMAN') + ' ' + k;
   }
-  if (look.tampilkanHeader === false) el.topbar.classList.add('is-hidden');
-
-  const metaParts = [
-    ident.mataPelajaran, ident.topik,
-    ident.kelas ? 'Kelas ' + ident.kelas : '',
-    ident.fase ? 'Fase ' + ident.fase : '',
-    ident.semester ? 'Semester ' + ident.semester : '',
-    ident.jenjang
-  ].filter(Boolean);
-  el.title.textContent = ident.judul || 'Buku Pop-Up';
-  el.meta.textContent = metaParts.join(' · ');
-  el.credit.textContent = ident.pembuat ? 'Dibuat oleh ' + ident.pembuat : '';
-  document.title = (ident.judul || 'Buku Pop-Up') + ' — Buku Pop-Up Interaktif';
-
-  /* ---------- label halaman ---------- */
-  function buildLabels() {
-    const given = Array.isArray(C.halaman) ? C.halaman : [];
-    if (given.length === N + 1) return given.slice();
-    if (given.length) console.warn(`[config] "halaman" berisi ${given.length} label, seharusnya ${N + 1}. Memakai label otomatis.`);
-    const out = [];
-    for (let s = 0; s <= N; s++) out.push(s === 0 ? 'Sampul Depan' : s === N ? 'Sampul Belakang' : 'Halaman ' + s);
-    return out;
-  }
-  const labels = buildLabels();
-
-  /* ---------- keadaan ---------- */
-  const clips = [];
-  let state = 0, busy = true, zTop = 1, ratio = 16 / 9;
-  let muted = false, ready = false;
-
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const raf2 = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-  function toast(msg, ms = 5000) {
-    el.toast.textContent = msg; el.toast.hidden = false;
-    clearTimeout(toast.t); toast.t = setTimeout(() => { el.toast.hidden = true; }, ms);
+  var pillEls = [];
+  for (var k = 0; k <= N; k++) {
+    var li = document.createElement('li'); li.textContent = stateLabel(k);
+    $('pages').appendChild(li); pillEls.push(li);
   }
 
-  /* ---------- ukuran buku (rasio asli video, tidak terpotong) ---------- */
-  function parseRatio(s) {
-    const m = /^(\d+(?:\.\d+)?)\s*[:/x]\s*(\d+(?:\.\d+)?)$/.exec(String(s || '').trim());
-    return m ? parseFloat(m[1]) / parseFloat(m[2]) : null;
-  }
-  function fit() {
-    const r = el.slot.getBoundingClientRect();
-    if (!r.width || !r.height) return;
-    let bw = r.width, bh = bw / ratio;
-    if (bh > r.height) { bh = r.height; bw = bh * ratio; }
-    el.book.style.width = Math.floor(bw) + 'px';
-    el.book.style.height = Math.floor(bh) + 'px';
-  }
-  new ResizeObserver(fit).observe(el.slot);
-  window.addEventListener('resize', fit);
-
-  /* ---------- pembuatan elemen video ---------- */
-  list.forEach((item, i) => {
-    const v = document.createElement('video');
-    v.className = 'clip';
-    v.preload = 'auto';
-    v.playsInline = true;
-    v.setAttribute('playsinline', '');
-    v.setAttribute('webkit-playsinline', '');
-    v.disablePictureInPicture = true;
-    v.controls = false; v.loop = false; v.autoplay = false;
-    v.tabIndex = -1;
-    v.dataset.index = i;
-    v.dataset.file = item.file;
-    v.src = (media.folder || '') + item.file + '#t=0.001';
-    el.videos.appendChild(v);
-    clips.push(v);
+  /* ---------- Elemen video (satu per file, semua dimuat di awal) ---------- */
+  var stage = $('stage'), cv = $('snap');
+  var layers = [], failed = false;
+  list.forEach(function (item) {
+    var el = document.createElement('video');
+    el.className = 'layer';
+    el.preload = 'auto';
+    el.autoplay = false; el.loop = false; el.controls = false;
+    el.muted = !!V.mulaiSenyap;
+    el.setAttribute('playsinline', ''); el.setAttribute('webkit-playsinline', '');
+    el.setAttribute('disablepictureinpicture', ''); el.setAttribute('controlslist', 'nodownload noremoteplayback');
+    el.setAttribute('aria-hidden', 'true');
+    el.src = (V.folder || '') + item.file;
+    el.addEventListener('error', function () { showError(item.file); });
+    stage.insertBefore(el, cv);
+    layers.push(el);
   });
 
-  function ensureReady(v) {
-    return new Promise((resolve, reject) => {
-      if (v.error) return reject(new Error('Video tidak dapat dimuat: ' + v.dataset.file));
-      if (v.readyState >= 2) return resolve();
-      const ok = () => { cleanup(); resolve(); };
-      const bad = () => { cleanup(); reject(new Error('Video tidak dapat dimuat: ' + v.dataset.file)); };
-      const cleanup = () => { v.removeEventListener('loadeddata', ok); v.removeEventListener('error', bad); };
-      v.addEventListener('loadeddata', ok); v.addEventListener('error', bad);
+  function showError(file) {
+    failed = true;
+    var e = $('err'); e.hidden = false;
+    e.innerHTML = '';
+    var t = document.createElement('div'); t.textContent = U.errorVideo || 'Video tidak dapat dimuat:'; e.appendChild(t);
+    var c = document.createElement('code'); c.textContent = (V.folder || '') + file; e.appendChild(c);
+    $('loader').classList.add('done');
+  }
+
+  /* ---------- Util ---------- */
+  var s = 0, busy = false, muted = !!V.mulaiSenyap;
+  var still = $('still'), mode = 'video', current = null;   // mode: 'still' (gambar diam) | 'video'
+  var stills = [];                                          // frame diam tiap keadaan buku
+
+  function ready(el) {
+    return new Promise(function (res, rej) {
+      if (el.readyState >= 2) return res();
+      function ok() { off(); res(); }
+      function bad() { off(); rej(new Error('video')); }
+      function off() { el.removeEventListener('loadeddata', ok); el.removeEventListener('error', bad); }
+      el.addEventListener('loadeddata', ok); el.addEventListener('error', bad);
     });
   }
-
-  const endTime = (v) => Math.max(0, (v.duration || 0) - 1 / FPS);
-
-  function seekTo(v, t) {
-    return new Promise((resolve) => {
-      if (Math.abs(v.currentTime - t) < 0.001 && !v.seeking) return resolve();
-      let done = false;
-      const fin = () => { if (done) return; done = true; v.removeEventListener('seeked', fin); resolve(); };
-      v.addEventListener('seeked', fin);
-      v.currentTime = t;
-      setTimeout(fin, 2500);                  // pengaman bila 'seeked' tidak datang
+  function seek(el, t) {
+    return new Promise(function (res) {
+      if (el.readyState >= 2 && !el.seeking && Math.abs(el.currentTime - t) < 0.01) return res();
+      var to = setTimeout(done, 1500);
+      function done() { clearTimeout(to); el.removeEventListener('seeked', done); res(); }
+      el.addEventListener('seeked', done);
+      el.currentTime = t;
     });
   }
-
-  function firstFrame(v) {
-    return new Promise((resolve) => {
-      let done = false;
-      const fin = () => { if (!done) { done = true; resolve(); } };
-      if ('requestVideoFrameCallback' in v) v.requestVideoFrameCallback(() => fin());
-      else v.addEventListener('timeupdate', fin, { once: true });
-      setTimeout(fin, 700);
+  function paint(el) {              // tunggu sampai frame benar-benar tergambar
+    return new Promise(function (res) {
+      var d = false; function f() { if (!d) { d = true; res(); } }
+      if (el.requestVideoFrameCallback) el.requestVideoFrameCallback(f);
+      setTimeout(f, 160);
     });
   }
-
-  function ended(v) {
-    return new Promise((resolve) => {
-      if (v.ended) return resolve();
-      v.addEventListener('ended', () => resolve(), { once: true });
+  function ended(el) {
+    return new Promise(function (res, rej) {
+      function ok() { off(); res(); }
+      function bad() { off(); rej(new Error('video')); }
+      function off() { el.removeEventListener('ended', ok); el.removeEventListener('error', bad); }
+      el.addEventListener('ended', ok); el.addEventListener('error', bad);
+      if (el.ended) ok();
     });
   }
-
-  function stopAll(except) {
-    clips.forEach((c) => { if (c !== except && !c.paused) c.pause(); });
-  }
-
-  /* Tampilkan klip tertentu di atas yang lain (tanpa layar hitam: klip lama tetap di bawah) */
-  async function activate(idx, fade) {
-    const v = clips[idx];
-    const olds = clips.filter((c) => c !== v && c.classList.contains('active'));
-    v.classList.toggle('nofade', !fade);
-    v.style.zIndex = ++zTop;
-    v.classList.add('active');
-    if (fade) await sleep(300);
-    olds.forEach((o) => { o.classList.add('nofade'); o.classList.remove('active'); o.style.zIndex = 0; });
-  }
-
-  /* Tampilkan keadaan halaman s sebagai gambar diam (frame asli video) */
-  async function showStill(s, fade) {
-    const idx = s === 0 ? 0 : s - 1;
-    const v = clips[idx];
-    await ensureReady(v);
-    v.pause();
-    await seekTo(v, s === 0 ? 0 : endTime(v));
-    await raf2();
-    await activate(idx, fade);
-  }
-
-  /* ---------- antarmuka ---------- */
-  function renderIndicator() {
-    el.indicator.innerHTML = '';
-    labels.forEach((text, i) => {
-      const c = document.createElement('span');
-      c.className = 'chip' + (i === state ? ' current' : i < state ? ' visited' : '');
-      c.textContent = text;
-      c.title = text;
-      if (i === state) c.setAttribute('aria-current', 'page');
-      el.indicator.appendChild(c);
+  function playSafe(el) {
+    var p = el.play();
+    if (p && p.catch) return p.catch(function (err) {
+      if (err && err.name === 'NotAllowedError') { setMuted(true); el.muted = true; return el.play(); }
+      throw err;
     });
+    return Promise.resolve();
   }
-  function updateUI() {
-    el.prev.disabled = busy || state <= 0;
-    el.next.disabled = busy || state >= N;
-    el.prev.classList.toggle('busy', busy && ready);
-    el.next.classList.toggle('busy', busy && ready);
-    renderIndicator();
+  function pauseAll(except) { layers.forEach(function (l) { if (l !== except && !l.paused) l.pause(); }); }
+
+  /* layer video: hanya yang sedang bergerak yang tampil; sisanya tersembunyi */
+  function hideLayers() { layers.forEach(function (l) { l.style.transition = 'none'; l.classList.remove('on', 'under'); }); current = null; }
+  function showLayer(el) { hideLayers(); el.classList.add('on'); current = el; }
+
+  /* rekam frame (video atau kanvas) menjadi kanvas baru */
+  function grab(src) {
+    var w = src.videoWidth || src.width, h = src.videoHeight || src.height; if (!w || !h) return null;
+    var c = document.createElement('canvas'); c.width = w; c.height = h;
+    try { c.getContext('2d').drawImage(src, 0, 0, w, h); } catch (e) { return null; }
+    return c;
+  }
+  function drawStill(c) {
+    still.width = c.width; still.height = c.height;
+    still.getContext('2d').drawImage(c, 0, 0);
+    still.style.transition = 'none'; still.style.opacity = '1'; mode = 'still';
+  }
+  /* kanvas "snap" menahan tampilan lama sementara tampilan baru disiapkan, lalu memudar */
+  function holdOld() {
+    var src = mode === 'still' ? still : current, g = src && grab(src);
+    if (!g) return false;
+    cv.width = g.width; cv.height = g.height; cv.getContext('2d').drawImage(g, 0, 0);
+    cv.style.transition = 'none'; cv.style.opacity = '1'; return true;
+  }
+  function fadeOldOut(ms) {
+    cv.style.transition = 'opacity ' + ms + 'ms ease';
+    return new Promise(function (r) { requestAnimationFrame(function () { requestAnimationFrame(function () { cv.style.opacity = '0'; setTimeout(r, ms + 40); }); }); });
+  }
+  /* video selesai: rekam frame terakhir aslinya sebagai gambar diam keadaan k */
+  function freezeAt(k, el) {
+    var g = grab(el);
+    if (g) { stills[k] = g; drawStill(g); hideLayers(); }
+    else { current = el; mode = 'video'; }        // cadangan: biarkan video di frame terakhir
   }
 
-  /* ---------- navigasi ---------- */
+  /* pindah ke tampilan diam keadaan k dengan pudar halus */
+  async function gotoStatic(k, ms) {
+    pauseAll();
+    var had = holdOld();
+    if (stills[k]) { hideLayers(); drawStill(stills[k]); }
+    else {                                        // cadangan bila gambar diam tidak tersedia
+      var el = layers[k === 0 ? 0 : k - 1]; await ready(el);
+      showLayer(el); mode = 'video'; still.style.opacity = '0';
+      await seek(el, k === 0 ? 0 : Math.max(0, (el.duration || 0) - 0.02)); await paint(el);
+    }
+    if (had) await fadeOldOut(ms); else cv.style.opacity = '0';
+  }
+
+  /* ---------- Navigasi ---------- */
   async function goNext() {
-    if (busy || !ready || state >= N) return;
-    busy = true; updateUI();
-    const v = clips[state];
+    if (busy || failed || s >= N) return;
+    busy = true; ui();
+    var el = layers[s];
     try {
-      await ensureReady(v);
-      stopAll(v);
-      await seekTo(v, 0);
-      v.muted = muted;
-      await v.play();
-      await firstFrame(v);
-      await activate(state, false);           // klip yang bergerak langsung tampil (frame awal = frame akhir klip sebelumnya)
-      await ended(v);                         // berhenti di frame terakhir, tidak lanjut otomatis
-      state++;
-    } catch (err) {
-      console.error(err);
-      v.pause();
-      toast(err && err.name === 'NotAllowedError' ? 'Klik tombol panah sekali lagi untuk memutar video.' : (err.message || 'Video gagal diputar.'));
-      try { await showStill(state, false); } catch (_) {}
-    } finally {
-      busy = false; updateUI();
-    }
+      pauseAll(el);
+      await ready(el);
+      await seek(el, 0);
+      el.muted = muted;
+      await playSafe(el);                         // dipicu klik pengguna (bukan autoplay)
+      await paint(el);
+      if (mode === 'still') {                     // video muncul di bawah gambar diam, gambar memudar
+        showLayer(el); mode = 'video';
+        still.style.transition = 'opacity 150ms ease'; still.style.opacity = '0';
+      } else if (current && current !== el) {
+        var prev = current; prev.classList.remove('on'); prev.classList.add('under');
+        el.style.transition = 'opacity 150ms ease'; el.classList.add('on'); current = el;
+        setTimeout(function () { prev.classList.remove('under'); }, 220);
+      } else { showLayer(el); }
+      await ended(el);
+      s++;
+      freezeAt(s, el);                            // berhenti di frame terakhir
+    } catch (e) { showError(list[s].file); }
+    busy = false; ui();
   }
-
   async function goPrev() {
-    if (busy || !ready || state <= 0) return;
-    busy = true; updateUI();
-    const target = state - 1;
+    if (busy || failed || s <= 0) return;
+    busy = true; ui();
     try {
-      stopAll();
-      if (BACK_MODE === 'reverse') {
-        const v = clips[state - 1];           // transisi yang membawa kita ke halaman ini
-        await ensureReady(v);
-        await seekTo(v, endTime(v));
-        await activate(state - 1, false);
-        await playReverse(v);
-      } else {
-        await showStill(target, true);
-      }
-      state = target;
-    } catch (err) {
-      console.error(err); toast(err.message || 'Gagal berpindah halaman.');
-    } finally {
-      busy = false; updateUI();
-    }
+      await gotoStatic(s - 1, Math.max(150, +V.durasiPudarMs || 500));
+      s--;
+    } catch (e) { showError(list[s - 1].file); }
+    busy = false; ui();
   }
 
-  function playReverse(v) {
-    return new Promise((resolve) => {
-      v.pause();
-      const start = performance.now(), from = endTime(v);
-      (function tick(now) {
-        const t = Math.max(0, from - (now - start) / 1000);
-        v.currentTime = t;
-        if (t > 0) requestAnimationFrame(tick);
-        else seekTo(v, 0).then(resolve);
-      })(start);
+  function ui() {
+    $('btnPrev').disabled = busy || s <= 0;
+    $('btnNext').disabled = busy || s >= N;
+    document.body.classList.toggle('busy', busy);
+    pillEls.forEach(function (p, i) {
+      p.className = i === s ? 'now' : (i < s ? 'done' : '');
+      if (i === s) p.setAttribute('aria-current', 'step'); else p.removeAttribute('aria-current');
     });
   }
 
-  el.next.addEventListener('click', goNext);
-  el.prev.addEventListener('click', goPrev);
-  document.addEventListener('keydown', (e) => {
-    if (e.repeat || e.altKey || e.ctrlKey || e.metaKey) return;
+  $('btnNext').addEventListener('click', goNext);
+  $('btnPrev').addEventListener('click', goPrev);
+  document.addEventListener('keydown', function (e) {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
     if (e.key === 'ArrowRight') { e.preventDefault(); goNext(); }
     else if (e.key === 'ArrowLeft') { e.preventDefault(); goPrev(); }
+    else if ((e.key === 'f' || e.key === 'F') && V.tombolFullscreen !== false) toggleFs();
+    else if ((e.key === 'm' || e.key === 'M') && V.tampilkanTombolSuara !== false) setMuted(!muted);
+  });
+  /* bila tab sempat disembunyikan saat video bergerak, lanjutkan (bukan memulai) */
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && busy && current && current.paused && !current.ended && current.currentTime > 0) current.play().catch(function () {});
   });
 
-  /* ---------- suara ---------- */
-  if (media.audio === false) el.mute.hidden = true;
-  el.mute.addEventListener('click', () => {
-    muted = !muted;
-    clips.forEach((c) => { c.muted = muted; });
-    $('icoSound').hidden = muted; $('icoMuted').hidden = !muted;
-    el.mute.setAttribute('aria-label', muted ? 'Nyalakan suara' : 'Matikan suara');
-  });
-
-  /* ---------- layar penuh ---------- */
-  const fsEl = el.app;
-  const reqFS = fsEl.requestFullscreen || fsEl.webkitRequestFullscreen;
-  const exitFS = document.exitFullscreen || document.webkitExitFullscreen;
-  const fsActive = () => document.fullscreenElement || document.webkitFullscreenElement;
-  if (!reqFS) el.full.hidden = true;
-  el.full.addEventListener('click', () => {
-    try {
-      if (fsActive()) exitFS.call(document);
-      else {
-        const p = reqFS.call(fsEl);
-        if (p && p.catch) p.catch(() => toast('Layar penuh tidak diizinkan oleh browser.'));
-      }
-    } catch (_) { toast('Layar penuh tidak didukung.'); }
-  });
-  function onFS() {
-    const on = !!fsActive();
-    $('icoEnter').hidden = on; $('icoExit').hidden = !on;
-    el.full.setAttribute('aria-label', on ? 'Keluar layar penuh' : 'Layar penuh');
-    setTimeout(fit, 60);
+  /* ---------- Suara ---------- */
+  var bm = $('btnMute');
+  function setMuted(m) {
+    muted = !!m; layers.forEach(function (l) { l.muted = muted; });
+    bm.classList.toggle('off', muted);
+    var txt = muted ? (U.suaraMati || 'Suara mati') : (U.suaraHidup || 'Suara hidup');
+    bm.setAttribute('aria-label', txt); bm.title = txt; bm.setAttribute('aria-pressed', String(muted));
   }
-  document.addEventListener('fullscreenchange', onFS);
-  document.addEventListener('webkitfullscreenchange', onFS);
+  if (V.tampilkanTombolSuara !== false) { bm.hidden = false; bm.addEventListener('click', function () { setMuted(!muted); }); }
+  setMuted(muted);
 
-  /* ---------- pemuatan awal ---------- */
-  async function init() {
-    if (!N) { el.loaderText.textContent = 'Belum ada video di config.js'; return; }
-    updateUI();
-    let loaded = 0, failed = [];
-    const tick = () => { el.loaderText.textContent = `Memuat video… ${loaded}/${N}`; };
-    tick();
-    await Promise.all(clips.map((v) => ensureReady(v).then(
-      () => { loaded++; tick(); },
-      () => { failed.push(v.dataset.file); }
-    )));
-    if (failed.length) {
-      el.loaderText.textContent = 'Video tidak ditemukan: ' + failed.join(', ');
-      console.error('Video gagal dimuat:', failed);
-      if (failed.includes(list[0].file)) return;   // tanpa video pertama tidak ada halaman awal
-      toast('Sebagian video gagal dimuat: ' + failed.join(', '), 9000);
-    }
-    const r = parseRatio(look.rasio);
-    const v0 = clips[0];
-    ratio = r || (v0.videoWidth && v0.videoHeight ? v0.videoWidth / v0.videoHeight : 16 / 9);
-    fit();
-    await showStill(0, false);
-    await raf2();
-    el.loader.classList.add('done');
-    ready = true; busy = false; updateUI();
+  /* ---------- Layar penuh ---------- */
+  var app = $('app'), bf = $('btnFs');
+  var canFs = !!(app.requestFullscreen || app.webkitRequestFullscreen);
+  function fsEl() { return document.fullscreenElement || document.webkitFullscreenElement; }
+  function toggleFs() {
+    if (!canFs) return;
+    if (fsEl()) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+    else (app.requestFullscreen || app.webkitRequestFullscreen).call(app);
   }
-  init();
+  function fsUi() {
+    var on = !!fsEl(), txt = on ? (U.keluarLayarPenuh || 'Keluar layar penuh') : (U.layarPenuh || 'Layar penuh');
+    bf.classList.toggle('off', on); bf.setAttribute('aria-label', txt); bf.title = txt;
+  }
+  if (V.tombolFullscreen !== false && canFs) { bf.hidden = false; bf.addEventListener('click', toggleFs); fsUi(); }
+  document.addEventListener('fullscreenchange', fsUi);
+  document.addEventListener('webkitfullscreenchange', fsUi);
 
-  /* ---------- akses uji (dipakai pengujian otomatis; aman diabaikan) ---------- */
-  window.__book = { get state() { return state; }, get busy() { return busy; }, N, labels, clips };
+  /* ---------- Mulai: tampilkan sampul depan (diam, TANPA autoplay) ---------- */
+  ui();
+  ready(layers[0]).then(function () {
+    if (rs === 'auto' && layers[0].videoWidth) setRatio(layers[0].videoWidth / layers[0].videoHeight);
+    return seek(layers[0], 0);
+  }).then(function () {
+    showLayer(layers[0]); mode = 'video';
+    return paint(layers[0]);
+  }).then(function () {
+    var g = grab(layers[0]);
+    if (g) { stills[0] = g; drawStill(g); hideLayers(); }
+    $('loader').classList.add('done');
+    ui();
+  }).catch(function () { showError(list[0].file); });
+
+  /* Bantuan pengujian/diagnosis (hanya baca) */
+  window.__book = { state: function () { return { s: s, busy: busy, total: N, muted: muted, playing: layers.filter(function (l) { return !l.paused && !l.ended; }).length }; }, layers: layers };
 })();
